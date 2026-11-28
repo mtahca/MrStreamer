@@ -14,7 +14,7 @@
     },
     "ios": {
       "bundleIdentifier": "com.mtahca.odinstream",
-      "buildNumber": "1",
+      "buildNumber": "2",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false

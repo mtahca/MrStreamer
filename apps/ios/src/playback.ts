@@ -64,6 +64,15 @@ import {
 import { currentSource, onSignedIn, type Source as SignedInSource } from "./sources.ts";
 import { store, useStore, type Store } from "./store.ts";
 import { openFormat, type FormatSession, type UnshownSubtitles } from "./title-formats.ts";
+import {
+  playbackEngine as engine,
+  VLC_DIRECT_CONTAINERS,
+  vlcAvailable,
+  vlcLiveUrls,
+  vlcNative,
+  type VlcEvent,
+  type VlcTracks,
+} from "./vlc-player.ts";
 import { defined } from "@mrstreamer/core/defined";
 
 // The app's one player and what it plays: a live channel, or a movie or an episode. Every surface
@@ -439,6 +448,8 @@ interface Epoch {
   } | null;
   playingSince: number | null;
   playedMs: number;
+  /** True after AVPlayer/format failure triggered a one-time fallback to MobileVLCKit for VOD. */
+  vlcFallback: boolean;
 }
 
 /** A native paused sample acknowledges intent; it never creates viewer intent. */
@@ -540,6 +551,8 @@ interface Resource {
   submitted: boolean;
   /** Set when it plays on the TV: its relay and load, and where the TV last said it was. */
   tv: TvPlay | null;
+  /** Set when MobileVLCKit owns this attempt instead of AVPlayer. */
+  vlc: VlcPlay | null;
 }
 
 interface TvPlay {
@@ -547,6 +560,18 @@ interface TvPlay {
   relay: Relay | null;
   loaded: TvLoaded | null;
   status: TvStatus | null;
+}
+
+interface VlcPlay {
+  readonly urls: readonly string[];
+  urlIndex: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly live: boolean;
+  readonly startSeconds: number;
+  time: number;
+  duration: number;
+  tracks: VlcTracks | null;
+  played: boolean;
 }
 
 let attempts = 0;
@@ -626,17 +651,19 @@ function retire(resource: Resource) {
   closing.add(resource);
 
   if (!resource.submitted) giveBack(resource);
-  const { tv } = resource;
-  // A TV's stream never reached the player here: its readers are the relay's.
-  resource.detach = tv
-    ? null
-    : Promise.resolve().then(() => player().detachObservedAsync(resource.id));
+  const { tv, vlc } = resource;
+  // A TV or VLC stream never reached AVPlayer here: its readers are its own route's.
+  resource.detach =
+    tv || vlc ? null : Promise.resolve().then(() => player().detachObservedAsync(resource.id));
   resource.settlement = (async () => {
     if (tv) {
       await resource.opening;
       // The TV stops its media before the relay goes, so it doesn't fail on a missing stream.
       await tv.loaded?.stop();
       await tv.relay?.revoke();
+    } else if (vlc) {
+      await resource.opening;
+      vlcNative()?.stop(resource.id);
     } else {
       const receipt = await resource.detach;
 
@@ -738,18 +765,28 @@ function giveBack(resource: Resource) {
   admission?.release(lease);
 }
 
-/** Seconds into the stream that plays: where the TV last said, else the player here. */
+/** Seconds into the stream that plays: where the TV or VLC last said, else AVPlayer here. */
 function streamTime(): number {
   const tv = current?.resource.tv;
 
-  return tv ? (tv.status?.time ?? current?.stoppedAt ?? 0) : player().currentTime;
+  if (tv) return tv.status?.time ?? current?.stoppedAt ?? 0;
+  const vlc = current?.resource.vlc;
+
+  if (vlc) return vlc.time;
+
+  return player().currentTime;
 }
 
 /** The stream's length in seconds as whoever plays it knows it; NaN while unknown. */
 function streamLength(): number {
   const tv = current?.resource.tv;
 
-  return tv ? (tv.status?.duration ?? Number.NaN) : player().duration;
+  if (tv) return tv.status?.duration ?? Number.NaN;
+  const vlc = current?.resource.vlc;
+
+  if (vlc) return vlc.duration > 0 ? vlc.duration : Number.NaN;
+
+  return player().duration;
 }
 
 /** Abort this pre-reader wait only. Downloads still settles the real acquisition. */
@@ -869,7 +906,9 @@ function release(): Promise<Saved> {
   checkpoint = null;
 
   if (current) void retire(current.resource);
-  player().pause();
+
+  if (current?.resource.vlc) vlcNative()?.pause();
+  else player().pause();
   clock.set(0);
   length.set(0);
   speed.set(null);
@@ -903,6 +942,35 @@ function fail(failure: PlaybackFailure): void {
   epoch.last = failure;
   playingTime(epoch, false);
   clearWatchdog(epoch);
+
+  // Automatic VOD fallback to MobileVLCKit when AVPlayer or title-formats rejects a codec/container.
+  if (
+    !choice.item.live &&
+    !owned.resource.vlc &&
+    !owned.resource.tv &&
+    !state.get().external &&
+    !epoch.vlcFallback &&
+    vlcAvailable() &&
+    (failure.kind === "format" ||
+      (failure.kind === "native" &&
+        (failure.failure.kind === "unsupported" ||
+          failure.failure.kind === "decode" ||
+          failure.failure.kind === "unknown")))
+  ) {
+    epoch.vlcFallback = true;
+    release();
+    owned.loaded = false;
+    state.set((s) => ({ ...s, phase: { kind: "loading", item: choice.item } }));
+
+    if (current === owned && !epoch.terminal && sourceStands(owned)) {
+      const resource = makeResource(owned.choice, owned.epoch, true);
+      owned.resource = resource;
+      owned.seek = owned.stoppedAt ?? owned.options.from ?? null;
+      void runAttempt(owned, resource);
+    }
+
+    return;
+  }
 
   const step = nextStep(
     failure,
@@ -1707,6 +1775,7 @@ async function start(choice: Choice, options: PlayOptions) {
     watchdog: null,
     playingSince: null,
     playedMs: 0,
+    vlcFallback: false,
   };
 
   const resource = makeResource(choice, epoch, false);
@@ -1732,6 +1801,7 @@ async function start(choice: Choice, options: PlayOptions) {
   state.set((s) => {
     const muted = options.watch || s.watch ? false : s.muted;
     player().muted = muted;
+    vlcNative()?.setMuted(muted);
 
     return {
       ...s,
@@ -1804,6 +1874,7 @@ function makeResource(choice: Choice, epoch: Epoch, automatic: boolean): Resourc
     lease: null,
     submitted: false,
     tv: link ? { link, relay: null, loaded: null, status: null } : null,
+    vlc: null,
   };
 
   return resource;
@@ -1893,6 +1964,14 @@ async function runAttempt(owned: NonNullable<typeof current>, resource: Resource
     if (!attemptStands(owned, resource)) return;
 
     if (resource.tv) return await attachTv(owned, resource, source);
+
+    const useVlc =
+      vlcAvailable() &&
+      !state.get().external &&
+      (item.live || VLC_DIRECT_CONTAINERS.has(source.container.toLowerCase()) || epoch.vlcFallback);
+
+    if (useVlc) return await attachVlc(owned, resource, source);
+    engine.set("avplayer");
     resource.observed =
       plan.kind === "file" && !item.live && item.subscriptionId !== null
         ? (source.observed ?? null)
@@ -2004,6 +2083,229 @@ function groupState(hold: TrackHold | undefined): GroupState {
  * for Matroska, else as it is, on the phone's relay. A source the TV can't be given fails here
  * with why, before anything reaches the TV.
  */
+let vlcSubscribed = false;
+
+/** Installs the one MobileVLCKit event listener for this process. */
+function ensureVlcListener() {
+  if (vlcSubscribed) return;
+  const native = vlcNative();
+
+  if (!native) return;
+  vlcSubscribed = true;
+  native.addListener("onVlcEvent", observeVlc);
+}
+
+/** Handles state, time and track events from the native MobileVLCKit controller. */
+function observeVlc(event: VlcEvent) {
+  const owned = current;
+  const resource = owned?.resource;
+  const vlc = resource?.vlc;
+
+  if (!owned || !resource || !vlc || !stands(resource) || event.attemptId !== resource.id) return;
+
+  if (event.kind === "tracks") {
+    vlc.tracks = event.tracks;
+
+    return;
+  }
+
+  if (event.kind === "time") {
+    vlc.time = event.timeSeconds;
+
+    if (event.durationSeconds > 0) {
+      vlc.duration = event.durationSeconds;
+
+      if (!owned.item.live) length.set(lengthOf(owned.item, event.durationSeconds));
+    }
+
+    clock.set(Math.max(0, event.timeSeconds - owned.offset));
+
+    if (event.speed > 0) speed.set(event.speed);
+    reconsiderWatchdog(event.timeSeconds);
+
+    if (owned.item.past && event.timeSeconds - owned.offset >= lengthOf(owned.item, null)) {
+      vlcNative()?.pause();
+    }
+
+    return;
+  }
+
+  const { state: kind, timeSeconds, durationSeconds, speed: reportedSpeed } = event;
+  vlc.time = timeSeconds;
+
+  if (durationSeconds > 0) {
+    vlc.duration = durationSeconds;
+
+    if (!owned.item.live) length.set(lengthOf(owned.item, durationSeconds));
+  }
+
+  if (reportedSpeed > 0) speed.set(reportedSpeed);
+  clock.set(Math.max(0, timeSeconds - owned.offset));
+
+  if (kind === "playing") {
+    if (pauseOnStart) {
+      if (pauseOnStart === "viewer") pauseOnStart = "viewer-applied";
+      vlcNative()?.pause();
+
+      return;
+    }
+
+    vlc.played = true;
+
+    if (!owned.loaded) {
+      owned.loaded = true;
+      owned.epoch.playedOn = owned.epoch.candidate;
+
+      if (!owned.epoch.played) {
+        owned.epoch.played = true;
+        owned.options.outcome?.(true);
+
+        if (!stands(resource)) return;
+      }
+
+      if (owned.epoch.watchdog?.stage === "startup") {
+        clearWatchdog(owned.epoch);
+        owned.epoch.watchdog = {
+          stage: "stall",
+          spentMs: 0,
+          armedAt: null,
+          timer: null,
+          lastMedia: timeSeconds,
+        };
+      }
+    }
+
+    playingTime(owned.epoch, true);
+    checkpoint ??= setInterval(report, CHECKPOINT_MS);
+    reconsiderWatchdog(timeSeconds);
+
+    if (state.get().phase.kind !== "playing") {
+      state.set((s) => ({ ...s, phase: { kind: "playing", item: owned.item } }));
+    }
+
+    return;
+  }
+
+  if (kind === "paused") {
+    if (held) held.acknowledged = true;
+
+    if (pauseOnStart === "viewer-applied") pauseOnStart = false;
+    playingTime(owned.epoch, false);
+
+    if (checkpoint !== null) {
+      clearInterval(checkpoint);
+      checkpoint = null;
+    }
+
+    if (state.get().phase.kind === "playing") report();
+    reconsiderWatchdog();
+
+    if (state.get().phase.kind !== "paused") {
+      state.set((s) => ({ ...s, phase: { kind: "paused", item: owned.item } }));
+    }
+
+    return;
+  }
+
+  if (kind === "opening" || kind === "buffering") {
+    if (!vlc.played && state.get().phase.kind !== "loading") {
+      state.set((s) => ({ ...s, phase: { kind: "loading", item: owned.item } }));
+    }
+
+    return;
+  }
+
+  if (kind === "ended" && !owned.item.live && vlc.played) {
+    if (!pauseOnStart) {
+      const saved = report();
+      owned.options.ended?.();
+
+      if (
+        owned.item.next &&
+        state.get().watch &&
+        held?.by !== "viewer" &&
+        Date.now() - seekAt > SEEK_OVERTAKES
+      ) {
+        countDown(owned, saved);
+      }
+    }
+
+    return;
+  }
+
+  // Error, premature end, or unexpected stop: try alternate live URL (e.g., .ts -> .m3u8) first.
+  if (kind === "error" || kind === "ended" || (kind === "stopped" && held === null)) {
+    if (vlc.urlIndex + 1 < vlc.urls.length) {
+      vlc.urlIndex += 1;
+      const nextUrl = vlc.urls[vlc.urlIndex];
+
+      if (nextUrl) {
+        void vlcNative()
+          ?.openAsync(nextUrl, vlc.headers, vlc.startSeconds, vlc.live, resource.id)
+          .catch(() => fail({ kind: "native", failure: { kind: "unknown", evidence: null } }));
+
+        return;
+      }
+    }
+
+    fail({ kind: "native", failure: { kind: "unknown", evidence: null } });
+  }
+}
+
+/** Opens `source` on MobileVLCKit: raw MPEG-TS first for Xtream live channels, with .m3u8 fallback. */
+async function attachVlc(
+  owned: NonNullable<typeof current>,
+  resource: Resource,
+  source: Source,
+): Promise<void> {
+  const native = vlcNative();
+
+  if (!native) return fail({ kind: "bridge" });
+  ensureVlcListener();
+  const urls = owned.item.live ? vlcLiveUrls(source.url) : [source.url];
+  const headers: Record<string, string> = source.headers ? { ...source.headers } : {};
+  const startSeconds = owned.seek !== null ? Math.max(0, owned.seek + owned.offset) : 0;
+
+  resource.vlc = {
+    urls,
+    urlIndex: 0,
+    headers,
+    live: owned.item.live,
+    startSeconds,
+    time: startSeconds,
+    duration: 0,
+    tracks: null,
+    played: false,
+  };
+  resource.submitted = true;
+  engine.set("vlc");
+  native.setMuted(state.get().muted);
+  native.setRate(speedOf(owned));
+
+  if (owned.choice.plan.kind === "live") {
+    owned.epoch.watchdog = {
+      stage: "startup",
+      spentMs: 0,
+      armedAt: null,
+      timer: null,
+      lastMedia: null,
+    };
+    reconsiderWatchdog();
+  }
+
+  const ok = await native.openAsync(
+    urls[0] ?? source.url,
+    headers,
+    startSeconds,
+    owned.item.live,
+    resource.id,
+  );
+
+  if (!stands(resource)) return;
+
+  if (!ok) fail({ kind: "native", failure: { kind: "unknown", evidence: null } });
+}
+
 async function attachTv(owned: NonNullable<typeof current>, resource: Resource, source: Source) {
   const tv = resource.tv!;
   const { item, choice } = owned;
@@ -2456,6 +2758,9 @@ export async function stop(): Promise<Saved> {
   playSubtitles(null);
   endPictureInPicture?.();
   player().muted = true;
+  vlcNative()?.setMuted(true);
+  vlcNative()?.stop();
+  engine.set("avplayer");
   resumeOnReturn = false;
   pauseOnStart = false;
   soundOnPlay = false;
@@ -2508,7 +2813,9 @@ export function togglePause() {
     held = { by: "viewer", acknowledged: false };
     pauseOnStart = phase.kind === "loading" ? "viewer" : false;
 
-    if (pauseOnStart === "viewer" && current && current.resource.itemId !== null) {
+    if (current?.resource.vlc) {
+      vlcNative()?.pause();
+    } else if (pauseOnStart === "viewer" && current && current.resource.itemId !== null) {
       applyViewerPause(current.resource);
     } else player().pause();
   } else if (phase.kind === "paused") {
@@ -2516,7 +2823,9 @@ export function togglePause() {
     pauseOnStart = false;
 
     if (soundOnPlay) setMuted(false);
-    player().play();
+
+    if (current?.resource.vlc) vlcNative()?.play();
+    else player().play();
   }
 
   attentionChanged();
@@ -2534,7 +2843,8 @@ export function setSpeed(next: Speed): boolean {
   if (!updateMediaPreferences("titleSpeed", next)) return false;
 
   // One still opening takes it as it attaches.
-  if (current?.resource.itemId != null) player().playbackRate = speedOf(current);
+  if (current?.resource.vlc) vlcNative()?.setRate(speedOf(current));
+  else if (current?.resource.itemId != null) player().playbackRate = speedOf(current);
 
   return true;
 }
@@ -2543,7 +2853,10 @@ export function setSpeed(next: Speed): boolean {
 export function seekBy(seconds: number) {
   const at = streamTime() - (current?.offset ?? 0) + seconds;
 
-  if (current?.item.past || current?.resource.tv) return seekTo(Math.min(length.get() || at, at));
+  if (current?.item.past || current?.resource.tv || current?.resource.vlc) {
+    return seekTo(Math.min(length.get() || at, at));
+  }
+
   moved(at);
   player().seekBy(seconds);
 }
@@ -2555,6 +2868,7 @@ export function seekTo(seconds: number) {
   const tv = current?.resource.tv;
 
   if (tv) tv.loaded?.seek(at + (current?.offset ?? 0));
+  else if (current?.resource.vlc) vlcNative()?.seekTo(at + (current?.offset ?? 0));
   else player().currentTime = at + (current?.offset ?? 0);
   clock.set(at);
   endAtLength(state.get().phase.kind === "playing", at);
@@ -2591,6 +2905,7 @@ function endAtLength(playing: boolean, at?: number) {
 export function setMuted(muted: boolean) {
   soundOnPlay = false;
   player().muted = muted;
+  vlcNative()?.setMuted(muted);
   state.set((s) => ({ ...s, muted }));
 }
 
@@ -2630,6 +2945,47 @@ export async function trackChoices(
   const resource = current?.resource;
 
   if (!resource) return null;
+
+  if (resource.vlc) {
+    const native = vlcNative();
+
+    if (!native) return null;
+    const tracks = await native.getTracksAsync();
+
+    if (!stands(resource)) return null;
+    resource.vlc.tracks = tracks;
+
+    if (of === "audio") {
+      return tracks.audio.map((track) => ({
+        kind: "track" as const,
+        label: track.label || t("Sound"),
+        selected: tracks.selectedAudioId === track.id,
+        choose: async () => {
+          if (stands(resource)) await native.selectAudioTrackAsync(track.id);
+        },
+      }));
+    }
+
+    return [
+      {
+        kind: "off" as const,
+        label: t("Off"),
+        selected: tracks.selectedSubtitleId === null,
+        choose: async () => {
+          if (stands(resource)) await native.selectSubtitleTrackAsync(null);
+        },
+      },
+      ...tracks.subtitles.map((track) => ({
+        kind: "track" as const,
+        label: track.label || t("Subtitles"),
+        selected: tracks.selectedSubtitleId === track.id,
+        choose: async () => {
+          if (stands(resource)) await native.selectSubtitleTrackAsync(track.id);
+        },
+      })),
+    ];
+  }
+
   const tracks = await refreshTracks(resource);
 
   if (!tracks || !stands(resource)) return null;
@@ -2799,6 +3155,7 @@ export function showVersions() {
 export function openWatch() {
   soundOnPlay = false;
   player().muted = false;
+  vlcNative()?.setMuted(false);
   const { pip, aside, phase } = state.get();
 
   if (pip) endPictureInPicture?.();
@@ -2816,7 +3173,9 @@ export function openWatch() {
   if (phase.item.live) retry();
   else if (phase.kind === "paused") {
     pauseOnStart = false;
-    player().play();
+
+    if (current?.resource.vlc) vlcNative()?.play();
+    else player().play();
   }
 }
 
@@ -2846,11 +3205,15 @@ export function closeWatch(): Promise<Saved> {
 
     soundOnPlay = !muted;
 
-    if (phase.kind === "playing") player().pause();
+    if (phase.kind === "playing") {
+      if (current?.resource.vlc) vlcNative()?.pause();
+      else player().pause();
+    }
   }
 
   const silent = away || muted;
   player().muted = silent;
+  vlcNative()?.setMuted(silent);
   state.set((s) => ({ ...s, watch: false, aside: false, muted: silent }));
   attentionChanged();
 
@@ -2882,9 +3245,14 @@ export function setAside() {
     pauseOnStart = "away";
   }
 
-  if (phase.kind === "playing") player().pause();
+  if (phase.kind === "playing") {
+    if (current?.resource.vlc) vlcNative()?.pause();
+    else player().pause();
+  }
+
   // Paused, it makes no sound; played again from the accessory, it plays as Watch would.
   player().muted = false;
+  vlcNative()?.setMuted(false);
   state.set((s) => ({ ...s, watch: false, aside: true, muted: false }));
   attentionChanged();
 }

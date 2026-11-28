@@ -122,6 +122,8 @@ import type { UnshownSubtitles } from "./title-formats.ts";
 import { colors } from "./ui.tsx";
 import { currentSource } from "./sources.ts";
 import { store, useStore } from "./store.ts";
+import { usePlaybackEngine } from "./vlc-player.ts";
+import { VlcVideoView } from "./vlc-view.tsx";
 import { defined } from "@mrstreamer/core/defined";
 
 type WatchKey = "pause" | "rewind" | "skip" | "close" | "dismiss";
@@ -196,6 +198,7 @@ export function WatchLayer() {
   const locale = useLocale();
   const keys = useMemo(shortcuts, [locale]);
   const { phase, watch, pip, external, tv } = usePlayback();
+  const engine = usePlaybackEngine();
   const view = useRef<VideoView>(null);
   const [controls, setControls] = useState(true);
   // Play on TV's sheet, which closes with Watch.
@@ -231,7 +234,11 @@ export function WatchLayer() {
   }, [tab]);
 
   const pictureCanTake =
-    phase.kind === "playing" && !external && !onTv && isPictureInPictureSupported();
+    phase.kind === "playing" &&
+    engine === "avplayer" &&
+    !external &&
+    !onTv &&
+    isPictureInPictureSupported();
 
   const screens: readonly TabScreen[] = tab
     ? ["downloads", "settings"]
@@ -375,18 +382,22 @@ export function WatchLayer() {
     >
       <StatusBar hidden={watch} />
       {streaming ? (
-        <VideoView
-          ref={view}
-          player={player()}
-          nativeControls={false}
-          contentFit="contain"
-          allowsPictureInPicture={!onTv}
-          startsPictureInPictureAutomatically={!onTv}
-          onPictureInPictureStart={() => pictureInPicture(true)}
-          onPictureInPictureStop={() => pictureInPicture(false)}
-          onPictureInPictureRestore={({ nativeEvent }) => restore(nativeEvent.request)}
-          style={StyleSheet.absoluteFill}
-        />
+        engine === "vlc" ? (
+          <VlcVideoView active={watch} style={StyleSheet.absoluteFill} />
+        ) : (
+          <VideoView
+            ref={view}
+            player={player()}
+            nativeControls={false}
+            contentFit="contain"
+            allowsPictureInPicture={!onTv}
+            startsPictureInPictureAutomatically={!onTv}
+            onPictureInPictureStart={() => pictureInPicture(true)}
+            onPictureInPictureStop={() => pictureInPicture(false)}
+            onPictureInPictureRestore={({ nativeEvent }) => restore(nativeEvent.request)}
+            style={StyleSheet.absoluteFill}
+          />
+        )
       ) : null}
       {watch && phase.kind !== "idle" ? (
         <OnTv top={insets.top + 68} bottom={insets.bottom + (controls ? 12 + panel + 12 : 24)} />
@@ -453,6 +464,7 @@ function Controls({
   onPanel: (height: number) => void;
 }) {
   const { phase, tv } = usePlayback();
+  const engine = usePlaybackEngine();
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
 
@@ -480,8 +492,8 @@ function Controls({
       </Glass>
       {streaming || tvButton || screens.length > 0 ? (
         <Glass style={[styles.capsule, { top: insets.top + 12, right: edge.right }]}>
-          {/* The TV route has no item here for AirPlay to take: Disconnect and play here first. */}
-          {streaming && tv.kind !== "on" ? (
+          {/* The TV route and VLC engine have no AVPlayer item for AirPlay to take. */}
+          {streaming && engine === "avplayer" && tv.kind !== "on" ? (
             <VideoAirPlayButton
               style={styles.airplay}
               tint={colors.text}
@@ -503,7 +515,10 @@ function Controls({
               testID="watch-tv"
             />
           ) : null}
-          {streaming && tv.kind !== "on" && isPictureInPictureSupported() ? (
+          {streaming &&
+          engine === "avplayer" &&
+          tv.kind !== "on" &&
+          isPictureInPictureSupported() ? (
             <IconButton
               symbol="pip.enter"
               label={t("Picture in Picture")}

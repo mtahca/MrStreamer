@@ -65,6 +65,8 @@ import {
 import { PlaceholderShelf, Shelf, ShelfHead } from "../../../titles-ui.tsx";
 import { ChannelLogo, colors, Message, Notice, TextButton } from "../../../ui.tsx";
 import { removeFromContinue } from "../../../viewing.ts";
+import { usePlaybackEngine } from "../../../vlc-player.ts";
+import { VlcVideoView } from "../../../vlc-view.tsx";
 import { useWatchlist, watchlistRows } from "../../../watchlist.ts";
 
 /** How many channels On now shows. */
@@ -669,6 +671,7 @@ function Stage({
   split?: boolean;
 }) {
   const { phase, watch, pip, external, muted } = playback;
+  const engine = usePlaybackEngine();
 
   const shows =
     (phase.kind === "loading" || phase.kind === "playing" || phase.kind === "paused") &&
@@ -706,13 +709,17 @@ function Stage({
         </View>
       ) : null}
       {shows ? (
-        <VideoView
-          player={player()}
-          nativeControls={false}
-          contentFit="contain"
-          allowsPictureInPicture={false}
-          style={StyleSheet.absoluteFill}
-        />
+        engine === "vlc" ? (
+          <VlcVideoView active={shows} style={StyleSheet.absoluteFill} />
+        ) : (
+          <VideoView
+            player={player()}
+            nativeControls={false}
+            contentFit="contain"
+            allowsPictureInPicture={false}
+            style={StyleSheet.absoluteFill}
+          />
+        )
       ) : null}
       <View style={styles.caption} pointerEvents="none">
         <Text style={styles.stageTitle} numberOfLines={1}>
