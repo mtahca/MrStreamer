@@ -1,4 +1,11 @@
 import type { Title } from "@mrstreamer/contracts/ondemand";
+import {
+  layoutProfile,
+  posterColumnsFor,
+  posterWidthFor,
+  tileColumnsFor,
+  tileWidthFor,
+} from "@mrstreamer/mobile/layout";
 import { memo, type ReactNode } from "react";
 import {
   FlatList,
@@ -7,6 +14,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type StyleProp,
   type ViewStyle,
@@ -90,12 +98,29 @@ export function ProgressLine({ done }: { done: number | null }) {
   );
 }
 
-/** The poster width that fits three to a row in the content's width, smaller on wide screens. */
-export function usePosterWidth(columns = 3): number {
+/** Adaptive poster columns across iPhone, iPhone Duo outer/inner and iPad windows. */
+export function usePosterColumns(): number {
   const width = useContentWidth();
-  const fit = Math.floor((width - 32 - (columns - 1) * 10) / columns);
+  const { fontScale } = useWindowDimensions();
 
-  return Math.min(fit, 160);
+  return posterColumnsFor(width, fontScale);
+}
+
+/** The poster width that fits `columns` to a row in the content's width. */
+export function usePosterWidth(columns?: number): number {
+  const width = useContentWidth();
+  const { fontScale } = useWindowDimensions();
+  const resolved = columns ?? posterColumnsFor(width, fontScale);
+
+  return posterWidthFor(width, resolved, 16, 10, columns === 3 ? 160 : 180);
+}
+
+/** The shelf poster width for the current window size: compact on Duo outer, fuller unfolded. */
+function useShelfPosterWidth(): number {
+  const width = useContentWidth();
+  const { height, fontScale } = useWindowDimensions();
+
+  return layoutProfile({ width, height, fontScale }).shelfPosterWidth;
 }
 
 export const PosterTile = memo(function PosterTile({
@@ -164,7 +189,7 @@ export function Shelf({
   lines?: (title: Title) => string | undefined;
   done?: (title: Title) => number | null;
 }) {
-  const width = Math.min(usePosterWidth(3), 120);
+  const width = useShelfPosterWidth();
 
   return (
     <View style={styles.shelf}>
@@ -226,7 +251,7 @@ export function ShelfHead({
 
 /** A shelf's place while its titles first come: a still heading and a few still posters. */
 export function PlaceholderShelf() {
-  const width = Math.min(usePosterWidth(3), 120);
+  const width = useShelfPosterWidth();
 
   return (
     <Placeholders style={styles.shelf} testID="placeholder-shelf">
@@ -291,7 +316,8 @@ export function TextTabs<T extends string>({
 
 /** A grid's place while its titles first come: what goes above it, then three rows of posters. */
 export function PlaceholderGrid({ header }: { header?: ReactNode }) {
-  const width = usePosterWidth(3);
+  const columns = usePosterColumns();
+  const width = usePosterWidth(columns);
 
   return (
     <ScrollView
@@ -302,7 +328,7 @@ export function PlaceholderGrid({ header }: { header?: ReactNode }) {
     >
       {header}
       <Placeholders style={styles.stillGrid} testID="placeholder-grid">
-        {Array.from({ length: 9 }, (_, index) => (
+        {Array.from({ length: columns * 3 }, (_, index) => (
           <Placeholder
             key={index}
             style={{ width, height: Math.round(width * 1.5), borderRadius: 6 }}
@@ -313,7 +339,7 @@ export function PlaceholderGrid({ header }: { header?: ReactNode }) {
   );
 }
 
-/** A virtualised grid of posters, three to a row, with what goes above it. */
+/** A virtualised grid of posters adapting columns across phone, Duo and iPad windows. */
 export function PosterGrid({
   titles,
   onPress,
@@ -327,14 +353,16 @@ export function PosterGrid({
   empty?: ReactNode;
   testID?: string;
 }) {
-  const width = usePosterWidth(3);
+  const columns = usePosterColumns();
+  const width = usePosterWidth(columns);
   const inset = useDockInset();
 
   return (
     <FlatList
+      key={columns}
       style={styles.screen}
       data={titles}
-      numColumns={3}
+      numColumns={columns}
       keyExtractor={(title) => title.key}
       renderItem={({ item }) => <PosterTile title={item} width={width} onPress={onPress} />}
       columnWrapperStyle={styles.gridRow}
@@ -342,8 +370,8 @@ export function PosterGrid({
       contentInsetAdjustmentBehavior="automatic"
       ListHeaderComponent={header ? <>{header}</> : undefined}
       ListEmptyComponent={empty ? <>{empty}</> : undefined}
-      initialNumToRender={12}
-      maxToRenderPerBatch={12}
+      initialNumToRender={columns * 4}
+      maxToRenderPerBatch={columns * 4}
       windowSize={7}
       removeClippedSubviews
       testID={testID}
@@ -363,7 +391,10 @@ export function CollectionTileView({
   artworkUrl: string | null;
   onPress: () => void;
 }) {
-  const tile = Math.floor((useContentWidth() - 42) / 2);
+  const width = useContentWidth();
+  const { fontScale } = useWindowDimensions();
+  const columns = tileColumnsFor(width, fontScale);
+  const tile = tileWidthFor(width, columns, 16, 10);
 
   return (
     <Pressable

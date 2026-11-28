@@ -919,13 +919,36 @@ honours species, so only the app shows it.
 
 The app runs on iPad (`supportsTablet`), in any orientation and in a multitasking window, and on
 an iPhone Duo's outer and inner displays. One rule picks the layout: the window's width in points
-(`splitAt` in `src/ui.tsx`), never the device, screen or orientation. Under 700 points, or under
-1000 at accessibility text sizes, every tab keeps the iPhone's layout. From there, Live shows its
-list beside a detail column, where a channel's Schedule and a programme over it open in place of
-being pushed; the column reads "Choose a channel's Schedule" until one is. A programme chosen in
-the Guide grid opens there alone, with Back to Guide. Home, Movies and Series
-keep their layouts at every width, and the system places the tab bar and the now playing
-accessory. At accessibility text sizes, on every width, a Live row's star sits under
+(`splitAt` in `@mrstreamer/mobile/layout`, re-exported by `src/ui.tsx`), never the device, screen
+or orientation. Under 700 points, or under 1000 at accessibility text sizes, every tab keeps the
+compact iPhone layout, staying clear of the 84 pt right rail on Duo's closed outer display across
+tab stacks, Search, Connect, Title Details and Watch (`src/content-width.ts`). From there:
+
+- **Home** (`src/app/(tabs)/(home)/index.tsx`) switches to a side-by-side Hero Split (the 16:9 Stage
+  beside a scrollable On now channel list) while keeping `<Stage>` mounted in place across fold and
+  unfold so the preview stream never reconnects.
+- **Live** (`src/live-screen.tsx`) shows its list beside a detail column, where a channel's Schedule
+  and a programme over it open in place of being pushed; the column reads "Choose a channel's
+  Schedule" until one is. A programme chosen in the Guide grid opens there alone, with Back to Guide.
+- **Movies and Series** (`src/titles-screen.tsx`, `src/titles-ui.tsx`) switch `Featured` into a
+  horizontal two-column hero card, adapt `PosterGrid` columns across form factors (3 on outer, 4 on
+  Duo inner portrait, 5 on Duo inner landscape, up to 7 on iPad), and adapt Genres/Services
+  `CollectionTileView` grids (2 to 5 columns).
+- **Title Details** (`src/details-screen.tsx`) splits into two columns on wide screens (backdrop
+  and facts beside seasons/episodes for series; backdrop beside facts for movies) and caps the
+  backdrop height on compact/outer displays for one-handed reach.
+- **Search** (`src/app/search.tsx`) opens programme details beside the results in a split column on
+  wide screens while keeping results clear of the outer right rail.
+- **Watch** (`src/watch.tsx`) stays the one view of the one player and never remounts with the
+  window, so nothing reconnects and audio, subtitle, quality choices, Picture in Picture and
+  downloads are kept. Watch centers its glass control deck on wide screens, keeps controls and
+  online subtitles clear of the outer right rail, and locks landscape for movies and episodes only
+  on compact phones and Duo's closed outer panel (`watchLayout` in `@mrstreamer/mobile/layout`),
+  leaving Duo's unfolded inner display and iPad windows in the viewer's orientation.
+
+See [iPhone Duo design and Apple TV architecture](../../docs/contributing/duo-and-apple-tv.md) for
+the shared `@mrstreamer/mobile/layout` and `@mrstreamer/mobile/surface` contracts prepared for a
+future Apple TV target. At accessibility text sizes, on every width, a Live row's star sits under
 its programme lines.
 
 A resize, rotation or fold keeps the list mounted, so its tab, country and scroll position stay.

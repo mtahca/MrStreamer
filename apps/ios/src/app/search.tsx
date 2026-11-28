@@ -2,6 +2,7 @@ import type { Title, TitleKind } from "@mrstreamer/contracts/ondemand";
 import type { IndexedCatalogue } from "@mrstreamer/core/ondemand/catalogue";
 import { formatNumber } from "@mrstreamer/core/i18n";
 import { pacer, type Steps } from "@mrstreamer/core/steps";
+import { listColumnWidth } from "@mrstreamer/mobile/layout";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import {
@@ -350,6 +351,9 @@ export default function Search() {
   const locale = useLocale();
   const tabs = useTabs();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const contentWidth = Math.max(0, windowWidth - insets.left - insets.right);
+  const splitColumn = listColumnWidth(contentWidth, fontScale);
   const roster = useRoster();
   const catalogue = useCatalogue();
   const lists = useTitleLists();
@@ -645,97 +649,121 @@ export default function Search() {
         />
         <TextButton label={words("Cancel")} onPress={close} />
       </View>
-      <View style={styles.screen} onLayout={(event) => setArea(event.nativeEvent.layout.height)}>
-        <SectionList
-          style={styles.screen}
-          // Under a programme's detail, kept as it was for Back, but out of VoiceOver's reach.
-          accessibilityElementsHidden={shownDetail !== null}
-          importantForAccessibility={shownDetail ? "no-hide-descendants" : "auto"}
-          sections={sections}
-          keyExtractor={rowKey}
-          // Rows draw again as what plays changes, and in a new language, keeping the results.
-          extraData={`${playing ? `${playing.id} ${playing.word}` : ""} ${locale}`}
-          renderSectionHeader={({ section }) => (
-            <Text style={styles.section} accessibilityRole="header">
-              {`${words(section.title)} · ${
-                section.total > section.data.length
-                  ? words("{shown} of {total}", {
-                      shown: section.data.length,
-                      total: section.total,
-                    })
-                  : formatNumber(section.total)
-              }`}
-            </Text>
-          )}
-          renderSectionFooter={({ section }) =>
-            section.more ? (
-              <View style={styles.more}>
-                <TextButton label={moreLabel(section.more)} onPress={() => showMore(section)} />
-              </View>
-            ) : null
-          }
-          renderItem={({ item }) =>
-            item.kind === "title" ? (
-              <TitleRow title={item.title} height={height} onPress={open} />
-            ) : item.kind === "programme" ? (
-              <ProgrammeRow row={item} height={height} onPress={openProgramme} />
-            ) : (
-              <ChannelRow
-                channel={item.channel}
-                detail={library?.placeOf.get(item.channel.key) ?? ""}
-                status={item.channel.key === playing?.id ? live(playing.word) : null}
-                height={height}
-                onPress={watch}
-              />
-            )
-          }
-          stickySectionHeadersEnabled={false}
-          keyboardDismissMode="on-drag"
-          // A tap on a result opens it, with the keyboard up or not.
-          keyboardShouldPersistTaps="handled"
-          initialNumToRender={16}
-          // With the status line under it, the list ends above it; else it runs under the keyboard.
-          contentContainerStyle={{ paddingBottom: place === "bottom" ? 16 : insets.bottom + 16 }}
-          ListHeaderComponent={
-            shown && place === "results" ? (
-              <View
-                style={[
-                  styles.lead,
-                  { marginLeft: insets.left + 12, marginRight: insets.right + 12 },
-                ]}
-              >
-                <StatusLine status={shown} />
-              </View>
-            ) : undefined
-          }
-          ListEmptyComponent={
-            // Nothing has the name only once the latest text was searched in every list. While one
-            // loads or failed, the status line says what was searched instead.
-            searching && !pending && !status && !providers && !unsearched ? (
-              <Nothing query={searched} library={library} lists={lists} />
-            ) : undefined
-          }
-          testID="search-list"
-        />
-        {shown && place === "bottom" ? (
+      <View
+        style={[styles.screen, splitColumn.split && shownDetail ? styles.splitBody : null]}
+        onLayout={(event) => setArea(event.nativeEvent.layout.height)}
+      >
+        <View
+          style={splitColumn.split && shownDetail ? { width: splitColumn.width } : styles.screen}
+        >
+          <SectionList
+            style={styles.screen}
+            // Under a programme's detail in compact layout, kept as it was for Back, out of VoiceOver's reach.
+            accessibilityElementsHidden={!splitColumn.split && shownDetail !== null}
+            importantForAccessibility={
+              !splitColumn.split && shownDetail ? "no-hide-descendants" : "auto"
+            }
+            sections={sections}
+            keyExtractor={rowKey}
+            // Rows draw again as what plays changes, and in a new language, keeping the results.
+            extraData={`${playing ? `${playing.id} ${playing.word}` : ""} ${locale}`}
+            renderSectionHeader={({ section }) => (
+              <Text style={styles.section} accessibilityRole="header">
+                {`${words(section.title)} · ${
+                  section.total > section.data.length
+                    ? words("{shown} of {total}", {
+                        shown: section.data.length,
+                        total: section.total,
+                      })
+                    : formatNumber(section.total)
+                }`}
+              </Text>
+            )}
+            renderSectionFooter={({ section }) =>
+              section.more ? (
+                <View style={styles.more}>
+                  <TextButton label={moreLabel(section.more)} onPress={() => showMore(section)} />
+                </View>
+              ) : null
+            }
+            renderItem={({ item }) =>
+              item.kind === "title" ? (
+                <TitleRow title={item.title} height={height} onPress={open} />
+              ) : item.kind === "programme" ? (
+                <ProgrammeRow row={item} height={height} onPress={openProgramme} />
+              ) : (
+                <ChannelRow
+                  channel={item.channel}
+                  detail={library?.placeOf.get(item.channel.key) ?? ""}
+                  status={item.channel.key === playing?.id ? live(playing.word) : null}
+                  height={height}
+                  onPress={watch}
+                />
+              )
+            }
+            stickySectionHeadersEnabled={false}
+            keyboardDismissMode="on-drag"
+            // A tap on a result opens it, with the keyboard up or not.
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={16}
+            // Keeps results clear of Duo's outer right rail and above the status line or keyboard.
+            contentContainerStyle={{
+              paddingLeft: insets.left,
+              paddingRight: splitColumn.split && shownDetail ? 0 : insets.right,
+              paddingBottom: place === "bottom" ? 16 : insets.bottom + 16,
+            }}
+            ListHeaderComponent={
+              shown && place === "results" ? (
+                <View
+                  style={[
+                    styles.lead,
+                    { marginLeft: insets.left + 12, marginRight: insets.right + 12 },
+                  ]}
+                >
+                  <StatusLine status={shown} />
+                </View>
+              ) : undefined
+            }
+            ListEmptyComponent={
+              // Nothing has the name only once the latest text was searched in every list. While one
+              // loads or failed, the status line says what was searched instead.
+              searching && !pending && !status && !providers && !unsearched ? (
+                <Nothing query={searched} library={library} lists={lists} />
+              ) : undefined
+            }
+            testID="search-list"
+          />
+          {shown && place === "bottom" ? (
+            <View
+              // Under a programme's detail in compact layout, as the results are.
+              accessibilityElementsHidden={!splitColumn.split && shownDetail !== null}
+              importantForAccessibility={
+                !splitColumn.split && shownDetail ? "no-hide-descendants" : "auto"
+              }
+              style={[
+                styles.dock,
+                {
+                  marginLeft: insets.left + 12,
+                  marginRight: (splitColumn.split && shownDetail ? 0 : insets.right) + 12,
+                  marginBottom: reserve,
+                },
+              ]}
+            >
+              <StatusLine status={shown} space={room} />
+            </View>
+          ) : null}
+        </View>
+        {shownDetail ? (
           <View
-            // Under a programme's detail, as the results are.
-            accessibilityElementsHidden={shownDetail !== null}
-            importantForAccessibility={shownDetail ? "no-hide-descendants" : "auto"}
             style={[
-              styles.dock,
+              splitColumn.split ? styles.detailSplit : styles.detailPane,
               {
-                marginLeft: insets.left + 12,
-                marginRight: insets.right + 12,
-                marginBottom: reserve,
+                paddingLeft: splitColumn.split ? 0 : insets.left,
+                paddingRight: insets.right,
               },
             ]}
+            testID="search-detail"
           >
-            <StatusLine status={shown} space={room} />
-          </View>
-        ) : null}
-        {shownDetail ? (
-          <View style={styles.detailPane}>
             <Programme
               channel={shownDetail.key}
               detail={shownDetail.programme.detail}
@@ -972,7 +1000,14 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.5 },
   poster: { width: 32, height: 48, borderRadius: 4 },
   logo: { width: 56, height: 36 },
+  splitBody: { flexDirection: "row" },
   detailPane: { ...StyleSheet.absoluteFill, backgroundColor: "#000000" },
+  detailSplit: {
+    flex: 1,
+    backgroundColor: "#000000",
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: colors.line,
+  },
   names: { flex: 1, minWidth: 0, paddingVertical: 6 },
   title: { color: colors.text, fontSize: 17 },
   detail: { color: colors.dim, fontSize: 13, marginTop: 2 },

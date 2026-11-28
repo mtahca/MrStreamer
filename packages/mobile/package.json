@@ -8,6 +8,8 @@
     "./accounts/*": "./accounts/*.ts",
     "./language/*": "./language/*.ts",
     "./consent/*": "./consent/*.ts",
+    "./layout": "./layout/index.ts",
+    "./surface": "./surface/index.ts",
     "./series-download": "./series-download/index.ts",
     "./language": "./language/index.ts"
   },

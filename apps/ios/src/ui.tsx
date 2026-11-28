@@ -1,4 +1,5 @@
 import type { ListedChannel } from "@mrstreamer/core/catalogue/variants";
+import { isLargeText, listColumnWidth, splitAt } from "@mrstreamer/mobile/layout";
 import { SymbolView } from "expo-symbols";
 import type { Channel } from "./library.ts";
 import { memo, useRef, type ComponentRef, type ReactNode } from "react";
@@ -32,7 +33,7 @@ export function useRowHeight(): number {
 }
 
 /** Accessibility text sizes (iOS's AX1 is 1.786), which need wider windows and taller rows. */
-export const largeText = (fontScale: number) => fontScale >= 1.5;
+export const largeText = isLargeText;
 
 /**
  * Whether Live shows its list and a detail column side by side, from the content's width alone:
@@ -40,9 +41,7 @@ export const largeText = (fontScale: number) => fontScale >= 1.5;
  * iPhone, a Duo's outer display, its inner one in portrait and an iPad's half-width window keep
  * the iPhone's layout, and a resize or fold crosses it as the width does.
  */
-export function splitAt(width: number, fontScale: number): boolean {
-  return width >= (largeText(fontScale) ? 1000 : 700);
-}
+export { splitAt };
 
 /**
  * Live's list column, as wide as the content (`useContentWidth`) when compact. Beside the detail
@@ -53,12 +52,8 @@ export function splitAt(width: number, fontScale: number): boolean {
 export function useListWidth() {
   const { fontScale } = useWindowDimensions();
   const width = useContentWidth();
-  const split = splitAt(width, fontScale);
 
-  if (!split) return { split, width, gutter: 16 };
-  const gutter = width >= 1200 ? 32 : width >= 1000 ? 24 : 20;
-
-  return { split, width: Math.min(520, Math.floor(314 + width * 0.15)), gutter };
+  return listColumnWidth(width, fontScale);
 }
 
 /** What a ChannelRow's star adds under its lines at large text: a 44 point target, 4 above. */

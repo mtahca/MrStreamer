@@ -29,6 +29,7 @@ Start with the [contribution policy](../CONTRIBUTING.md).
 - [Marketing artwork](./contributing/marketing-artwork.md): the app captures the website shows, and how to take them
 - [Store artwork](./contributing/store-artwork.md): selected hat stills, placements and reproducible exports
 - [iPad and Duo store artwork](./contributing/ios-store-artwork.md): native capture inputs, Apple slots and candidate generation
+- [iPhone Duo design and Apple TV architecture](./contributing/duo-and-apple-tv.md): shared adaptive layout rules, Duo outer/inner screens, local Xcode build and future tvOS target
 - [Linux listing captures](./contributing/linux-listing-capture.md): genuine window candidates and their remaining compositor check
 
 ## Maintaining

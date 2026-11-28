@@ -14,6 +14,7 @@ import { versionOptions } from "@mrstreamer/core/ondemand/version-options";
 import { automaticVersion, runtime, timeLeftOf } from "@mrstreamer/core/viewing/continue";
 import { continuation, episodeStates } from "@mrstreamer/core/viewing/episodes";
 import { episodeLabel } from "@mrstreamer/core/ondemand/names";
+import { detailsLayout } from "@mrstreamer/mobile/layout";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -22,6 +23,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type AccessibilityActionEvent,
 } from "react-native";
@@ -191,6 +193,7 @@ function Details({
   sides: { left: number; right: number };
 }) {
   const width = useContentWidth();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const locale = useLocale();
   const viewing = useViewing();
   const watchlist = useWatchlist();
@@ -377,139 +380,183 @@ function Details({
   const movieProgress =
     title.kind === "movie" ? played.find(({ title: ref }) => sameOwned(ref, version)) : undefined;
 
+  const hasSeasons = title.kind === "series";
+  const layout = detailsLayout(width, windowHeight, fontScale, hasSeasons);
+
+  const backdrop = (
+    <View
+      style={[
+        styles.backdrop,
+        layout.split
+          ? [styles.backdropSplit, { height: layout.backdropMaxHeight }]
+          : { height: layout.backdropMaxHeight },
+      ]}
+    >
+      <Artwork
+        url={facts?.backdropUrl ?? title.backdropUrl ?? title.posterUrl}
+        name={title.title}
+        width={780}
+        style={StyleSheet.absoluteFill}
+      />
+      {/* Inside the content's width, so a long label shrinks rather than reach the column. */}
+      <Glass
+        style={[
+          styles.capsule,
+          layout.split
+            ? { left: 12, maxWidth: Math.max(120, layout.primaryWidth - 24) }
+            : { left: 16 + sides.left, maxWidth: Math.max(120, width - 32) },
+        ]}
+      >
+        {title.kind === "movie" ? (
+          <CapsuleButton
+            symbol="play.fill"
+            label={movieProgress && !movieProgress.finished ? t("Resume") : t("Play")}
+            onPress={() =>
+              // After a failure, Watch closes onto this page and its version menu opens.
+              resumeMovie(shownTitle, version, movieProgress, chooseVersion, pressed())
+            }
+            testID="details-play"
+          />
+        ) : (
+          <SeriesPlay
+            details={facts?.kind === "series" ? facts : null}
+            version={version}
+            onVersions={chooseVersion}
+          />
+        )}
+        <CapsuleButton
+          symbol={saved ? "bookmark.fill" : "bookmark"}
+          label={saved ? t("Saved") : t("Save")}
+          compact
+          onPress={() => (saved ? removeTitle(title) : saveTitle(title))}
+          testID="details-save"
+        />
+        {title.kind === "movie" ? (
+          <DownloadButton
+            of={{ kind: "movie", ...version }}
+            name={title.title}
+            style={styles.capsuleButton}
+            testID="details-download"
+          />
+        ) : null}
+      </Glass>
+    </View>
+  );
+
+  const factsBlock = (
+    <View style={[styles.facts, layout.split && styles.factsSplit]}>
+      <Text style={styles.name} accessibilityRole="header">
+        {title.title}
+      </Text>
+      <Text style={styles.line}>
+        {[
+          title.year,
+          facts?.duration ? runtime(facts.duration) : null,
+          title.kind === "series" && facts?.kind === "series"
+            ? t("{count} seasons", { count: facts.seasons.length })
+            : null,
+          (facts?.genres ?? title.genres).slice(0, 2).join(", ") || null,
+          title.rating?.toFixed(1),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        {title.kind === "movie" ? <DownloadFact of={{ kind: "movie", ...version }} /> : null}
+      </Text>
+      {versionLabel || title.versions.length > 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            versionLabel
+              ? t("Version, {version}", { version: versionLabel })
+              : t("Version, as listed")
+          }
+          accessibilityHint={title.versions.length > 1 ? t("Chooses another version") : undefined}
+          disabled={title.versions.length < 2}
+          onPress={chooseVersion}
+          style={styles.version}
+          testID="details-version"
+        >
+          <Text style={styles.versionText}>
+            {versionLabel || t("As listed")}
+            {title.versions.length > 1 ? "  ⌄" : ""}
+          </Text>
+        </Pressable>
+      ) : null}
+      {failedHere ? (
+        <Text style={styles.failure} testID="details-failed">
+          {[
+            failedNote(failedHere, versionLabel),
+            title.versions.length > 1 ? t("Try another version.") : null,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        </Text>
+      ) : null}
+      {movieProgress ? <Text style={styles.left}>{timeLeftOf(movieProgress) ?? ""}</Text> : null}
+      {details.kind === "failed" && details !== retried ? (
+        <Message
+          text={details.error}
+          action={{
+            label: t("Try again"),
+            onPress: () => {
+              setRetried(details);
+              setAgain((count) => count + 1);
+            },
+          }}
+        />
+      ) : facts ? (
+        <About facts={facts} onRetry={() => setAgain((count) => count + 1)} />
+      ) : (
+        <PlaceholderLines widths={["100%", "92%", "56%"]} />
+      )}
+    </View>
+  );
+
+  const seasonsBlock =
+    facts?.kind === "series" ? (
+      <Seasons
+        details={facts}
+        title={shownTitle}
+        version={version}
+        sequence={sequence}
+        accepted={accepted}
+        onVersions={chooseVersion}
+      />
+    ) : null;
+
   return (
     <ScrollView
       style={styles.screen}
-      contentInsetAdjustmentBehavior="never"
+      contentInsetAdjustmentBehavior={layout.split ? "automatic" : "never"}
       contentContainerStyle={styles.content}
       testID="details"
     >
-      <View style={styles.backdrop}>
-        <Artwork
-          url={facts?.backdropUrl ?? title.backdropUrl ?? title.posterUrl}
-          name={title.title}
-          width={780}
-          style={StyleSheet.absoluteFill}
-        />
-        {/* Inside the content's width, so a long label shrinks rather than reach the column. */}
-        <Glass style={[styles.capsule, { left: 16 + sides.left, maxWidth: width - 32 }]}>
-          {title.kind === "movie" ? (
-            <CapsuleButton
-              symbol="play.fill"
-              label={movieProgress && !movieProgress.finished ? t("Resume") : t("Play")}
-              onPress={() =>
-                // After a failure, Watch closes onto this page and its version menu opens.
-                resumeMovie(shownTitle, version, movieProgress, chooseVersion, pressed())
-              }
-              testID="details-play"
-            />
-          ) : (
-            <SeriesPlay
-              details={facts?.kind === "series" ? facts : null}
-              version={version}
-              onVersions={chooseVersion}
-            />
-          )}
-          <CapsuleButton
-            symbol={saved ? "bookmark.fill" : "bookmark"}
-            label={saved ? t("Saved") : t("Save")}
-            compact
-            onPress={() => (saved ? removeTitle(title) : saveTitle(title))}
-            testID="details-save"
-          />
-          {title.kind === "movie" ? (
-            <DownloadButton
-              of={{ kind: "movie", ...version }}
-              name={title.title}
-              style={styles.capsuleButton}
-              testID="details-download"
-            />
-          ) : null}
-        </Glass>
-      </View>
-      <View style={{ paddingLeft: sides.left, paddingRight: sides.right }}>
-        <View style={styles.facts}>
-          <Text style={styles.name} accessibilityRole="header">
-            {title.title}
-          </Text>
-          <Text style={styles.line}>
-            {[
-              title.year,
-              facts?.duration ? runtime(facts.duration) : null,
-              title.kind === "series" && facts?.kind === "series"
-                ? t("{count} seasons", { count: facts.seasons.length })
-                : null,
-              (facts?.genres ?? title.genres).slice(0, 2).join(", ") || null,
-              title.rating?.toFixed(1),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-            {title.kind === "movie" ? <DownloadFact of={{ kind: "movie", ...version }} /> : null}
-          </Text>
-          {versionLabel || title.versions.length > 1 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                versionLabel
-                  ? t("Version, {version}", { version: versionLabel })
-                  : t("Version, as listed")
-              }
-              accessibilityHint={
-                title.versions.length > 1 ? t("Chooses another version") : undefined
-              }
-              disabled={title.versions.length < 2}
-              onPress={chooseVersion}
-              style={styles.version}
-              testID="details-version"
-            >
-              <Text style={styles.versionText}>
-                {versionLabel || t("As listed")}
-                {title.versions.length > 1 ? "  ⌄" : ""}
-              </Text>
-            </Pressable>
-          ) : null}
-          {failedHere ? (
-            <Text style={styles.failure} testID="details-failed">
-              {[
-                failedNote(failedHere, versionLabel),
-                title.versions.length > 1 ? t("Try another version.") : null,
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            </Text>
-          ) : null}
-          {movieProgress ? (
-            <Text style={styles.left}>{timeLeftOf(movieProgress) ?? ""}</Text>
-          ) : null}
-          {details.kind === "failed" && details !== retried ? (
-            <Message
-              text={details.error}
-              action={{
-                label: t("Try again"),
-                onPress: () => {
-                  setRetried(details);
-                  setAgain((count) => count + 1);
-                },
-              }}
-            />
-          ) : facts ? (
-            <About facts={facts} onRetry={() => setAgain((count) => count + 1)} />
-          ) : (
-            <PlaceholderLines widths={["100%", "92%", "56%"]} />
-          )}
+      {layout.split ? (
+        <View style={{ paddingLeft: sides.left, paddingRight: sides.right }}>
+          <View
+            style={[styles.splitBody, { paddingHorizontal: layout.gutter }]}
+            testID="details-split"
+          >
+            <View style={{ width: layout.primaryWidth }}>
+              {backdrop}
+              {hasSeasons ? factsBlock : null}
+            </View>
+            <View style={{ width: layout.secondaryWidth }}>
+              {hasSeasons ? seasonsBlock : factsBlock}
+            </View>
+          </View>
+          <Related title={title} />
         </View>
-        {facts?.kind === "series" ? (
-          <Seasons
-            details={facts}
-            title={shownTitle}
-            version={version}
-            sequence={sequence}
-            accepted={accepted}
-            onVersions={chooseVersion}
-          />
-        ) : null}
-        <Related title={title} />
-      </View>
+      ) : (
+        <>
+          {backdrop}
+          <View style={{ paddingLeft: sides.left, paddingRight: sides.right }}>
+            {factsBlock}
+            {seasonsBlock}
+            <Related title={title} />
+          </View>
+        </>
+      )}
     </ScrollView>
   );
 }
@@ -957,7 +1004,10 @@ const styles = StyleSheet.create({
   content: { paddingBottom: 40 },
   pressed: { opacity: 0.6 },
   disabled: { opacity: 0.35 },
-  backdrop: { width: "100%", aspectRatio: 16 / 11, backgroundColor: "#000000" },
+  backdrop: { width: "100%", backgroundColor: "#000000" },
+  backdropSplit: { borderRadius: 12, overflow: "hidden" },
+  splitBody: { flexDirection: "row", alignItems: "flex-start", gap: 24, paddingTop: 12 },
+  factsSplit: { paddingHorizontal: 0, paddingTop: 14 },
   stillBackdrop: { backgroundColor: colors.fill, borderRadius: 0 },
   namePlaceholder: { width: "60%", height: 28 },
   linePlaceholder: { width: "40%", height: 14 },

@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "Mr. Streamer",
-    "slug": "mrstreamer",
-    "scheme": "mrstreamer",
-    "version": "0.2.0",
+    "name": "Odin Stream",
+    "slug": "odin-stream",
+    "scheme": "odinstream",
+    "version": "1.0.0",
     "platforms": ["ios"],
     "orientation": "default",
     "userInterfaceStyle": "dark",
@@ -13,8 +13,8 @@
       "tsconfigPaths": false
     },
     "ios": {
-      "bundleIdentifier": "app.mrstreamer.player",
-      "buildNumber": "20",
+      "bundleIdentifier": "com.mtahca.odinstream",
+      "buildNumber": "1",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
@@ -24,7 +24,7 @@
           "NSAllowsArbitraryLoads": true
         },
         "NSBonjourServices": ["_googlecast._tcp"],
-        "NSLocalNetworkUsageDescription": "Mr. Streamer uses your local network to reach a provider on it, and to find TVs and play to them when you choose Play on TV."
+        "NSLocalNetworkUsageDescription": "Odin Stream uses your local network to reach a provider on it, and to find TVs and play to them when you choose Play on TV."
       }
     },
     "plugins": [

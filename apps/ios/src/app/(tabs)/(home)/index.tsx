@@ -1,9 +1,18 @@
 import type { Listing } from "@mrstreamer/contracts/guide";
 import { collectionRows } from "@mrstreamer/core/ondemand/collections";
+import { homeHeroLayout } from "@mrstreamer/mobile/layout";
 import { router } from "expo-router";
 import { VideoView } from "expo-video";
 import { useCallback, useMemo, type ReactNode } from "react";
-import { ActionSheetIOS, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActionSheetIOS,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import {
   playChannel,
   retry as retryProvider,
@@ -11,6 +20,7 @@ import {
   useCatalogue,
   useRoster,
 } from "../../../account.ts";
+import { useContentWidth } from "../../../content-width.ts";
 import { failureOf } from "../../../errors.ts";
 import { useFavourites } from "../../../favourites.ts";
 import { Glass, IconButton } from "../../../glass.tsx";
@@ -136,38 +146,54 @@ export default function Home() {
   ].slice(0, ON_NOW);
 
   const programmes = useGuideListings(guideKeys, library);
+  const contentWidth = useContentWidth();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
+  const hero = homeHeroLayout(contentWidth, windowHeight, fontScale);
 
   return (
     <Docked status={status}>
       <Content>
-        <Stage
-          playback={playback}
-          channel={shown}
-          line={
-            !suggested
-              ? ""
-              : recentChannels.length > 0
-                ? live("Last watched")
-                : library
-                  ? placeOf(library, suggested)
-                  : ""
-          }
-          programme={shown ? programmes.value?.get(shown.key) : undefined}
-          now={programmes.now}
-          onPlay={() => suggested && preview(suggested)}
-        />
-        {library && onNow.length > 0 ? (
-          <OnNow
-            channels={onNow}
-            library={library}
-            playing={playing}
-            onPress={preview}
-            programmes={programmes.value}
-            now={programmes.now}
-          />
-        ) : catalogue.kind === "loading" ? (
-          <OnNowPlaceholder />
-        ) : null}
+        <View
+          style={hero.split ? [styles.heroSplit, { paddingHorizontal: hero.gutter }] : undefined}
+          testID={hero.split ? "home-hero-split" : "home-hero-stack"}
+        >
+          <View
+            style={hero.split ? { width: hero.stageWidth, height: hero.stageHeight } : undefined}
+          >
+            <Stage
+              playback={playback}
+              channel={shown}
+              line={
+                !suggested
+                  ? ""
+                  : recentChannels.length > 0
+                    ? live("Last watched")
+                    : library
+                      ? placeOf(library, suggested)
+                      : ""
+              }
+              programme={shown ? programmes.value?.get(shown.key) : undefined}
+              now={programmes.now}
+              onPlay={() => suggested && preview(suggested)}
+              split={hero.split}
+            />
+          </View>
+          {library && onNow.length > 0 ? (
+            <OnNow
+              channels={onNow}
+              library={library}
+              playing={playing}
+              onPress={preview}
+              programmes={programmes.value}
+              now={programmes.now}
+              split={hero.split}
+              panelWidth={hero.sideWidth}
+              panelHeight={hero.stageHeight}
+            />
+          ) : catalogue.kind === "loading" ? (
+            <OnNowPlaceholder split={hero.split} panelWidth={hero.sideWidth} />
+          ) : null}
+        </View>
         {catalogue.kind === "failed" ? (
           <Notice
             failure={failureOf(catalogue.error, catalogue.member.entry.server)}
@@ -211,7 +237,7 @@ const openFavourites = () => router.push("/favourites");
 
 const placeOf = (library: Library, channel: Channel) => library.placeOf.get(channel.key) ?? "";
 
-/** Channels as a row of logos to preview on the Stage, with All channels opening Live. */
+/** Channels as a row of logos to preview on the Stage, or a side list on Duo inner / iPad. */
 function OnNow({
   channels,
   library,
@@ -219,6 +245,9 @@ function OnNow({
   onPress,
   programmes,
   now,
+  split = false,
+  panelWidth,
+  panelHeight,
 }: {
   channels: readonly Channel[];
   library: Library;
@@ -226,7 +255,101 @@ function OnNow({
   onPress: (channel: Channel) => void;
   programmes: ReadonlyMap<string, Listing> | undefined;
   now: number;
+  split?: boolean;
+  panelWidth?: number;
+  panelHeight?: number;
 }) {
+  if (split) {
+    return (
+      <View
+        style={[styles.sidePanel, { width: panelWidth, maxHeight: panelHeight }]}
+        testID="home-on-now-panel"
+      >
+        <View style={[styles.head, styles.sideHead]}>
+          <Text style={styles.section} accessibilityRole="header">
+            {live("On now")}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.navigate("/live")}
+            style={({ pressed }) => [styles.link, pressed && styles.pressed]}
+            testID="home-all-channels"
+          >
+            <Text style={styles.linkText}>{t("All channels")}</Text>
+          </Pressable>
+        </View>
+        <ScrollView
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.sideList}
+        >
+          {channels.map((channel) => {
+            const provider = channel.ambiguous
+              ? library.labels.get(channel.subscriptionId)
+              : undefined;
+
+            const place = placeOf(library, channel);
+
+            const fallback =
+              provider && place.endsWith(` · ${provider}`)
+                ? place.slice(0, -provider.length - 3)
+                : place;
+
+            const line = channel.key === playing?.id ? live(playing.word) : shelfOf(fallback);
+            const programme = programmePresentation(programmes?.get(channel.key), now);
+
+            return (
+              <View key={channel.key} style={styles.sideRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={[
+                    channel.title,
+                    provider,
+                    programme.line ?? line,
+                    programme.next,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  onPress={() => onPress(channel)}
+                  style={({ pressed }) => [styles.sideRowMain, pressed && styles.pressed]}
+                  testID={`home-channel-${channel.key}`}
+                >
+                  <ChannelLogo channel={channel} style={styles.sideLogo} />
+                  <View style={styles.sideText}>
+                    <Text style={styles.sideName} numberOfLines={1}>
+                      {channel.title}
+                    </Text>
+                    {provider ? (
+                      <Text style={styles.tileLine} numberOfLines={1}>
+                        {provider}
+                      </Text>
+                    ) : null}
+                    <ProgrammeLines
+                      listing={programmes?.get(channel.key)}
+                      fallback={line}
+                      at={now}
+                    />
+                  </View>
+                </Pressable>
+                <TextButton
+                  label={live("Schedule")}
+                  accessibilityLabel={[
+                    live("Schedule for {channel}", { channel: channel.title }),
+                    provider,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  onPress={() => openSchedule("home", channel.key)}
+                  testID={`home-schedule-${channel.key}`}
+                />
+              </View>
+            );
+          })}
+        </ScrollView>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.block}>
       <View style={styles.head}>
@@ -383,16 +506,21 @@ function Tiles({
 }
 
 /** On now's place while channels first load: its heading and a few still tiles. */
-function OnNowPlaceholder() {
+function OnNowPlaceholder({ split = false, panelWidth }: { split?: boolean; panelWidth?: number }) {
   return (
-    <Placeholders style={styles.block} testID="home-on-now-placeholder">
-      <View style={styles.head}>
+    <Placeholders
+      style={split ? [styles.sidePanel, { width: panelWidth }] : styles.block}
+      testID="home-on-now-placeholder"
+    >
+      <View style={[styles.head, split && styles.sideHead]}>
         <Placeholder style={styles.headPlaceholder} />
       </View>
-      <View style={[styles.tiles, styles.stillTiles]}>
+      <View style={[styles.tiles, styles.stillTiles, split && styles.sidePlaceholderList]}>
         {Array.from({ length: 4 }, (_, index) => (
-          <View key={index} style={styles.tile}>
-            <Placeholder style={[styles.tileLogo, styles.tilePlaceholder]} />
+          <View key={index} style={split ? styles.sidePlaceholderRow : styles.tile}>
+            <Placeholder
+              style={[split ? styles.sideLogo : styles.tileLogo, styles.tilePlaceholder]}
+            />
             <Placeholder style={styles.tileNamePlaceholder} />
           </View>
         ))}
@@ -528,6 +656,7 @@ function Stage({
   onPlay,
   programme,
   now,
+  split = false,
 }: {
   playback: Playback;
   /** The channel playing, or the one Play starts. */
@@ -537,6 +666,7 @@ function Stage({
   onPlay: () => void;
   programme: Listing | undefined;
   now: number;
+  split?: boolean;
 }) {
   const { phase, watch, pip, external, muted } = playback;
 
@@ -569,7 +699,7 @@ function Stage({
   const logo = channel && (phase.kind !== "playing" || !shows) ? channel : null;
 
   return (
-    <View style={styles.stage} testID="home-stage">
+    <View style={[styles.stage, split && styles.stageSplit]} testID="home-stage">
       {logo ? (
         <View style={styles.stageLogo} pointerEvents="none">
           <ChannelLogo channel={logo} style={styles.stageMark} large />
@@ -643,6 +773,12 @@ const shadow = {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#000000" },
+  heroSplit: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 16,
+    marginTop: 4,
+  },
   stage: {
     marginHorizontal: 16,
     marginTop: 4,
@@ -653,6 +789,23 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  stageSplit: { marginHorizontal: 0, marginTop: 0, flex: 1, aspectRatio: undefined },
+  sidePanel: {
+    borderRadius: 10,
+    borderColor: colors.line,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+    backgroundColor: "#000000",
+  },
+  sideHead: { marginHorizontal: 12, marginTop: 6, marginBottom: 4 },
+  sideList: { paddingHorizontal: 12, paddingBottom: 10, gap: 6 },
+  sideRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 52 },
+  sideRowMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 },
+  sideLogo: { width: 52, height: 34 },
+  sideText: { flex: 1, minWidth: 0 },
+  sideName: { color: colors.text, fontSize: 14, fontWeight: "600" },
+  sidePlaceholderList: { flexDirection: "column", paddingHorizontal: 12, paddingBottom: 10 },
+  sidePlaceholderRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   caption: { position: "absolute", left: 12, right: 120, bottom: 12 },
   stageTitle: { color: colors.text, fontSize: 17, fontWeight: "700", ...shadow },
   stageStatus: { color: colors.text, fontSize: 13, marginTop: 2, ...shadow },

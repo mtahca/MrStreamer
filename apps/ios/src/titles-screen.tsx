@@ -2,10 +2,12 @@ import type { CollectionId, CollectionRow, Title, TitleKind } from "@mrstreamer/
 import { ownedId } from "@mrstreamer/contracts/subscription";
 import { seriesOf } from "@mrstreamer/contracts/ondemand";
 import { collectionRows, rowIds, type Collections } from "@mrstreamer/core/ondemand/collections";
+import { splitAt } from "@mrstreamer/mobile/layout";
 import { router } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { reloadTitles, retryTitles, useRoster } from "./account.ts";
+import { useContentWidth } from "./content-width.ts";
 import { describeError } from "./errors.ts";
 import { tabHref } from "./header.tsx";
 import { useLocale } from "./i18n/catalogue.ts";
@@ -342,28 +344,46 @@ function ForYou({
   );
 }
 
-/** The first title of For you, wide, with its name and line. */
+/** The first title of For you: stacked on phone/Duo outer, two-column hero on Duo inner & iPad. */
 function Featured({ title }: { title: Title }) {
+  const width = useContentWidth();
+  const { fontScale } = useWindowDimensions();
+  const split = splitAt(width, fontScale);
   const line = [title.year, title.genres[0], title.rating?.toFixed(1)].filter(Boolean).join(" · ");
+  const artWidth = split ? Math.min(480, Math.floor((width - 48) * 0.56)) : undefined;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[title.title, line].filter(Boolean).join(", ")}
       onPress={() => router.push(detailsHref(title.kind, title))}
-      style={({ pressed }) => [styles.featured, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.featured,
+        split && styles.featuredSplit,
+        pressed && styles.pressed,
+      ]}
       testID="featured"
     >
       <Artwork
         url={title.backdropUrl ?? title.posterUrl}
         name={title.title}
         width={780}
-        style={styles.featuredArt}
+        style={[styles.featuredArt, artWidth ? { width: artWidth } : null]}
       />
-      <Text style={styles.featuredName} numberOfLines={2}>
-        {title.title}
-      </Text>
-      {line ? <Text style={styles.featuredLine}>{line}</Text> : null}
+      <View style={split ? styles.featuredMeta : undefined}>
+        <Text
+          style={[styles.featuredName, split && styles.featuredNameSplit]}
+          numberOfLines={split ? 3 : 2}
+        >
+          {title.title}
+        </Text>
+        {line ? <Text style={styles.featuredLine}>{line}</Text> : null}
+        {split && title.genres.length > 1 ? (
+          <Text style={styles.featuredGenres} numberOfLines={2}>
+            {title.genres.slice(0, 4).join(" · ")}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -523,8 +543,20 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   featured: { marginHorizontal: 16, marginTop: 8 },
+  featuredSplit: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 20,
+    padding: 12,
+    borderRadius: 12,
+    borderColor: colors.line,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   featuredArt: { width: "100%", aspectRatio: 16 / 9, borderRadius: 10 },
+  featuredMeta: { flex: 1, minWidth: 0, gap: 6 },
   featuredName: { color: colors.text, fontSize: 22, fontWeight: "700", marginTop: 10 },
+  featuredNameSplit: { marginTop: 0, fontSize: 26 },
   featuredLine: { color: colors.dim, fontSize: 13, marginTop: 2 },
+  featuredGenres: { color: colors.dim, fontSize: 14, marginTop: 4 },
   collectionName: { color: colors.text, fontSize: 28, fontWeight: "700", marginBottom: 8 },
 });

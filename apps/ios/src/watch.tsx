@@ -7,6 +7,7 @@ import {
 } from "@mrstreamer/contracts/online-subtitles";
 import { formatDecimal, formatLanguageName, formatNumber } from "@mrstreamer/core/i18n";
 import { languageCode } from "@mrstreamer/core/ondemand/tracks";
+import { watchLayout } from "@mrstreamer/mobile/layout";
 import { lockAsync, OrientationLock, unlockAsync } from "expo-screen-orientation";
 import { isPictureInPictureSupported, VideoAirPlayButton, VideoView } from "expo-video";
 import { SymbolView } from "expo-symbols";
@@ -316,8 +317,8 @@ export function WatchLayer() {
   };
 
   const frame = useWindowDimensions();
-  const small = Math.min(frame.width, frame.height) < 700;
-  const landscape = watch && phase.kind !== "idle" && !phase.item.live && small;
+  const layout = watchLayout(frame.width, frame.height, insets, frame.fontScale);
+  const landscape = watch && phase.kind !== "idle" && !phase.item.live && layout.lockLandscape;
   useEffect(() => {
     if (!landscape) return;
     turn(() => lockAsync(OrientationLock.LANDSCAPE));
@@ -453,11 +454,20 @@ function Controls({
 }) {
   const { phase, tv } = usePlayback();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
 
   if (phase.kind === "idle") return null;
-  const wide = width >= 600;
+
+  const layout = watchLayout(width, height, insets, fontScale);
+  const wide = layout.wide;
   const edge = { left: insets.left + 16, right: insets.right + 16 };
+
+  const extra =
+    layout.panelMaxWidth !== null
+      ? Math.max(0, Math.floor((layout.contentWidth - 32 - layout.panelMaxWidth) / 2))
+      : 0;
+
+  const panelEdge = { left: edge.left + extra, right: edge.right + extra };
   const streaming = phase.kind !== "failed";
   // The TV button stays while a TV is chosen or just stopped, so it can be left or chosen again.
   const tvButton = tvAvailable() && (streaming || tv.kind !== "off");
@@ -514,7 +524,7 @@ function Controls({
           ) : null}
         </Glass>
       ) : null}
-      <Glass style={[styles.panel, { bottom: insets.bottom + 12, ...edge }]}>
+      <Glass style={[styles.panel, { bottom: insets.bottom + 12, ...panelEdge }]}>
         <View
           pointerEvents="none"
           style={StyleSheet.absoluteFill}
@@ -1782,12 +1792,16 @@ const cueSizes: Readonly<Record<SubtitleSize, number>> = { small: 16, medium: 20
 function CueLines({ shown, bottom }: { shown: ShownSubtitle; bottom: number }) {
   const text = useCueText(shown);
   const { subtitleSize } = useMediaPreferences();
+  const insets = useSafeAreaInsets();
 
   if (!text) return null;
   const fontSize = cueSizes[subtitleSize];
 
   return (
-    <View pointerEvents="none" style={[styles.cues, { bottom }]}>
+    <View
+      pointerEvents="none"
+      style={[styles.cues, { bottom, left: insets.left + 24, right: insets.right + 24 }]}
+    >
       <Text
         style={[styles.cue, { fontSize, lineHeight: Math.round(fontSize * 1.25) }]}
         maxFontSizeMultiplier={2}
@@ -1902,7 +1916,12 @@ const styles = StyleSheet.create({
   names: { flex: 1, minWidth: 0 },
   title: { color: colors.text, fontSize: 17, fontWeight: "700" },
   place: { color: colors.text, fontSize: 13, marginTop: 2 },
-  buttons: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
+  buttons: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   clock: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 8 },
   time: { color: colors.text, fontSize: 13, fontVariant: ["tabular-nums"], minWidth: 44 },
   scrub: { flex: 1, height: 32, justifyContent: "center" },

@@ -1,3 +1,4 @@
+import { layoutProfile } from "@mrstreamer/mobile/layout";
 import { router } from "expo-router";
 import { useState } from "react";
 import { Image, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
@@ -17,15 +18,26 @@ import { colors, TextButton } from "../ui.tsx";
  * Settings needs a provider.
  */
 export default function Connect() {
-  const { fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  const profile = layoutProfile({ width, height, fontScale });
   const downloads = useDownloads();
   const [form, setForm] = useState(false);
 
   return (
-    <SafeAreaView style={styles.screen} edges={form ? [] : ["top", "bottom"]}>
+    <SafeAreaView
+      style={styles.screen}
+      edges={form ? ["left", "right"] : ["top", "bottom", "left", "right"]}
+    >
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          profile.formMaxWidth !== null && {
+            maxWidth: profile.formMaxWidth,
+            width: "100%",
+            alignSelf: "center",
+          },
+        ]}
         contentInsetAdjustmentBehavior={form ? "automatic" : "never"}
         alwaysBounceVertical={form}
         keyboardShouldPersistTaps="handled"
